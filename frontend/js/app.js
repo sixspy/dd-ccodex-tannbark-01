@@ -3,6 +3,7 @@ const { createApp, ref, computed } = Vue;
 createApp({
   components: {
     ViewDashboard,
+    ViewLime,
     ViewHides,
     ViewPickle,
     ViewSeal,
@@ -19,17 +20,19 @@ createApp({
     const msg = ref("");
     const loginForm = ref({ username: "tanner", password: "bark-demo" });
 
+    // 页序：总览为家；工序文书按「浸灰计时」起手，再核鞣槽开鼓
     const pages = [
       { id: "dashboard", name: "总览", step: 0 },
-      { id: "hides", name: "生皮入池", step: 1 },
-      { id: "pickle", name: "浸酸测值", step: 2 },
-      { id: "seal", name: "鞣液封存", step: 3 },
-      { id: "batches", name: "鞣制结批", step: 4 },
-      { id: "gauge", name: "厚度检选", step: 5 },
-      { id: "bins", name: "成革库位", step: 6 },
-      { id: "ship", name: "裁样发运", step: 7 },
-      { id: "stubs", name: "外设空桩", step: 8 },
-      { id: "handbook", name: "工艺手册", step: 9 },
+      { id: "lime", name: "浸灰计时", step: 1 },
+      { id: "hides", name: "生皮入池", step: 2 },
+      { id: "pickle", name: "浸酸测值", step: 3 },
+      { id: "seal", name: "鞣液封存", step: 4 },
+      { id: "batches", name: "鞣槽开鼓", step: 5 },
+      { id: "gauge", name: "厚度检选", step: 6 },
+      { id: "bins", name: "成革库位", step: 7 },
+      { id: "ship", name: "裁样发运", step: 8 },
+      { id: "stubs", name: "外设空桩", step: 9 },
+      { id: "handbook", name: "工艺手册", step: 10 },
     ];
 
     const canWrite = computed(() => user.value && user.value.role !== "只读");
@@ -68,9 +71,13 @@ createApp({
       msg.value = t || "";
     }
 
+    function goPage(p) {
+      page.value = p;
+    }
+
     tryMe();
 
-    return { user, page, msg, loginForm, pages, canWrite, doLogin, doLogout, onMsg };
+    return { user, page, msg, loginForm, pages, canWrite, doLogin, doLogout, onMsg, goPage };
   },
   template: `
   <div>
@@ -95,7 +102,7 @@ createApp({
           </button>
         </nav>
         <div class="step-hint">
-          主骨：入池 → 浸酸 → 封存 → 结批 → 检厚 → 库位 → 发运扣面积
+          主骨：浸灰计时（钟满才准投剂开鼓）→ 入池 → 浸酸 → 封存 → 鞣槽开鼓 → 检厚 → 库位 → 发运扣面积
         </div>
       </aside>
       <div class="main-pane">
@@ -106,7 +113,8 @@ createApp({
         </header>
         <div class="content">
           <div v-if="msg" class="msg" style="margin-bottom:12px">{{ msg }}</div>
-          <ViewDashboard v-if="page==='dashboard'" @msg="onMsg"/>
+          <ViewDashboard v-if="page==='dashboard'" @msg="onMsg" @nav="goPage"/>
+          <ViewLime v-else-if="page==='lime'" :can-write="canWrite" @msg="onMsg" @nav="goPage"/>
           <ViewHides v-else-if="page==='hides'" :can-write="canWrite" @msg="onMsg"/>
           <ViewPickle v-else-if="page==='pickle'" :can-write="canWrite" @msg="onMsg"/>
           <ViewSeal v-else-if="page==='seal'" :can-write="canWrite" @msg="onMsg"/>

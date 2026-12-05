@@ -1,0 +1,78 @@
+{
+  "task_id": "tannbark-01",
+  "fixture_code": "TB_F01_LIME_UNDERCLOCK_DOSE",
+  "scenario_name": "浸灰未满却投鞣剂开鼓",
+  "description": "接班工段长翻开鞣槽交接簿念道：甲班浸灰钟点未满却已开鼓投入鞣剂。主链路：浸灰钟点未满禁投鞣剂开鼓。",
+  "correctness_path": "A",
+  "correctness_path_statement": "甲路径：浸灰钟点核验与正式开鼓投剂写入捆进同一数据库事务，失败则正式区不增行。乙路径（影子投剂匣+服务端原子迁入）本题不采用，禁止两路并用。",
+  "contention_key": "浸灰投剂卡",
+  "freeze_at": "2026-12-05T02:00:00+00:00",
+  "actor": {
+    "username": "tanner",
+    "display_name": "鞣制工",
+    "role": "工段长"
+  },
+  "scenarios": {
+    "underclock": {
+      "lime_card": {
+        "card_code": "LIME-TB01-JIA",
+        "entry_code": "POOL-TB01-LIME-JIA",
+        "vat_code": "V-TB01-LIME-JIA",
+        "vat_name": "TB01浸灰槽-甲",
+        "lot_code": "LOT-TB01-JIA",
+        "species_code": "CATTLE",
+        "required_hours": 24.0,
+        "started_offset_hours": 3.0,
+        "operator": "鞣制工",
+        "note": "甲班浸灰第3小时，规定钟点24h未满"
+      },
+      "dose_card": {
+        "dose_card_code": "LDOSE-TB01-JIA",
+        "agent_code": "QT",
+        "agent_name": "栲胶",
+        "dose_pct": 22.0,
+        "batch_code": "TAN-TB01-ILLEGAL",
+        "recipe_code": "LIQ-QT-12",
+        "head_in": 20,
+        "note": "事故单：钟点未满即投栲胶开鼓"
+      },
+      "expect": {
+        "clock_full": false,
+        "elapsed_hours": 3.0,
+        "reject_message_contains": "浸灰钟点未满",
+        "formal_rows_added": 0
+      }
+    },
+    "ready": {
+      "lime_card": {
+        "card_code": "LIME-TB01-READY",
+        "entry_code": "POOL-TB01-LIME-READY",
+        "vat_code": "V-TB01-LIME-READY",
+        "vat_name": "TB01浸灰槽-备",
+        "lot_code": "LOT-TB01-READY",
+        "species_code": "CATTLE",
+        "required_hours": 2.0,
+        "started_offset_hours": 3.0,
+        "operator": "鞣制工",
+        "note": "争用夹具：浸灰钟点已满，专供浸灰投剂卡双请求争用"
+      },
+      "dose_card": {
+        "dose_card_code": "LDOSE-TB01-READY",
+        "agent_code": "CH",
+        "agent_name": "铬鞣剂",
+        "dose_pct": 6.0,
+        "batch_code": "TAN-TB01-READY",
+        "recipe_code": "LIQ-QT-12",
+        "head_in": 24,
+        "note": "争用单：同一浸灰投剂卡并发双请求"
+      },
+      "expect": {
+        "clock_full": true,
+        "elapsed_hours": 3.0,
+        "race_success_count": 1,
+        "race_rejected_count": 1,
+        "formal_rows": 1
+      }
+    }
+  }
+}

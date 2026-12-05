@@ -48,6 +48,14 @@ def open_batch(
     pool_id: int | None,
     head_in: int,
     note: str = "",
+    # tb_f01 / tannbark-01：浸灰钟点闸（鞣制开鼓服务端第二闸）
+    lime_card_id: int | None = None,
+    dose_card_id: int | None = None,
+    dose_agent_code: str = "",
+    dose_agent_name: str = "",
+    dose_pct: float = 0.0,
+    clock_now=None,
+    lock_holder: str = "",
 ) -> dict:
     batch_code = policy.require_text(batch_code, "鞣制场次号")
     head_in = int(policy.require_positive(head_in, "进场头数"))
@@ -72,6 +80,18 @@ def open_batch(
         ).fetchone()
         if not closed_pick:
             raise policy.RuleError("须先完成浸酸测值结场才能开鞣")
+    # tb_f01 第二闸：只要带浸灰卡/投剂卡上下文，开鼓前必须过浸灰钟核验。
+    # 与 lime_flow 第一闸共用同一窗口时刻（浸灰钟与投剂戳同窗）。
+    lime_gate = None
+    if lime_card_id is not None or dose_card_id is not None:
+        from backend import lime_flow
+
+        lime_gate = lime_flow.evaluate_gate(
+            conn,
+            lime_card_id=lime_card_id,
+            dose_card_id=dose_card_id,
+            now=clock_now,
+        )
     if conn.execute(
         "SELECT id FROM tan_batches WHERE batch_code=?", (batch_code,)
     ).fetchone():
@@ -82,29 +102,46 @@ def open_batch(
     ).fetchone()
     if active:
         raise policy.RuleError("该鞣槽已有在制场次")
-    conn.execute(
-        """
-        INSERT INTO tan_batches
-        (batch_code, vat_id, recipe_id, pool_id, head_in, operator, started_at, note)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        (
-            batch_code,
-            vat_id,
-            recipe_id,
-            pool_id,
-            head_in,
-            user["display_name"],
-            _now(),
-            note or "",
-        ),
-    )
-    conn.execute("UPDATE tann_vats SET status='鞣制中' WHERE id=?", (vat_id,))
-    conn.commit()
+    # 甲路径：正式开鼓行 + 投剂卡升正戳 + 浸灰卡/槽态 捆进同一事务，
+    # 任一失败整体回滚，正式区不增行。
+    try:
+        cur = conn.execute(
+            """
+            INSERT INTO tan_batches
+            (batch_code, vat_id, recipe_id, pool_id, lime_card_id,
+             head_in, operator, started_at, note)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                batch_code,
+                vat_id,
+                recipe_id,
+                pool_id,
+                int(lime_gate["lime"]["id"]) if lime_gate is not None else None,
+                head_in,
+                user["display_name"],
+                _now(),
+                note or "",
+            ),
+        )
+        bid = int(cur.lastrowid)
+        if lime_gate is not None and lime_gate["dose"] is not None:
+            from backend import lime_flow
+
+            lime_flow.complete_dose_in_tx(
+                conn,
+                dose_id=int(lime_gate["dose"]["id"]),
+                lime_card_id=int(lime_gate["lime"]["id"]),
+                batch_id=bid,
+                snap=lime_gate["snap"],
+                operator=user["display_name"],
+            )
+        conn.execute("UPDATE tann_vats SET status='鞣制中' WHERE id=?", (vat_id,))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     identity.audit(conn, user["username"], "开鞣制场次", batch_code)
-    bid = conn.execute(
-        "SELECT id FROM tan_batches WHERE batch_code=?", (batch_code,)
-    ).fetchone()["id"]
     return dict(conn.execute("SELECT * FROM tan_batches WHERE id=?", (bid,)).fetchone())
 
 

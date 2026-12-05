@@ -18,6 +18,7 @@ from backend import (
     gauge_flow,
     hide_flow,
     identity,
+    lime_flow,
     liquor_seal_flow,
     mutex,
     ph_stub,
@@ -65,6 +66,18 @@ def _user(authorization: str | None = None, x_token: str | None = None, write: b
 @app.exception_handler(policy.RuleError)
 async def _rule_err(_: Request, exc: policy.RuleError):
     return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+
+@app.exception_handler(mutex.LockContended)
+async def _lock_contended(_: Request, exc: mutex.LockContended):
+    return JSONResponse(
+        {
+            "ok": False,
+            "error": str(exc),
+            "contention_key": lime_flow.CONTENTION_KEY,
+        },
+        status_code=409,
+    )
 
 
 @app.exception_handler(PermissionError)
@@ -118,6 +131,29 @@ class BatchOpenBody(BaseModel):
     pool_id: int | None = None
     head_in: int
     note: str = ""
+    # tb_f01：经典「开鞣场次」表单也可带浸灰卡，开鼓服务端第二闸生效
+    lime_card_id: int | None = None
+
+
+class LimeCardBody(BaseModel):
+    card_code: str
+    pool_id: int
+    required_hours: float = 24.0
+    started_at: str | None = None
+    started_offset_hours: float | None = None
+    note: str = ""
+
+
+class LimeDoseCardBody(BaseModel):
+    dose_card_code: str
+    lime_card_id: int
+    batch_code: str
+    recipe_id: int
+    head_in: int
+    agent_code: str = "QT"
+    agent_name: str = ""
+    dose_pct: float = 0.0
+    note: str = ""
 
 
 class BatchCloseBody(BaseModel):
@@ -161,6 +197,7 @@ def meta():
         "port": 13240,
         "accounts_demo": ["tanner/bark-demo", "viewer/bark-demo"],
         "invariants": [
+            "浸灰钟点未满禁止投鞣剂开鼓（tannbark-01 甲路径：钟验与正式写入同事务，失败正式区不增行）",
             "未封存鞣液配方禁止开正式鞣制结批",
             "未合格厚度检禁止裁样发运扣面积",
         ],
@@ -393,6 +430,77 @@ def api_batch_close(
 def api_batch_detail(batch_id: int, authorization: str | None = Header(None), x_token: str | None = Header(None)):
     _user(authorization, x_token)
     return {"ok": True, **tan_batch_flow.batch_detail(conn(), batch_id)}
+
+
+# ---------------------------------------------------------------------------
+# tb_f01 / tannbark-01：浸灰计时 + 浸灰投剂卡（主链路门禁）
+# ---------------------------------------------------------------------------
+
+@app.get("/api/lime/overview")
+def api_lime_overview(authorization: str | None = Header(None), x_token: str | None = Header(None)):
+    _user(authorization, x_token)
+    return {"ok": True, "data": lime_flow.overview(conn())}
+
+
+@app.get("/api/lime/cards")
+def api_lime_cards(authorization: str | None = Header(None), x_token: str | None = Header(None)):
+    _user(authorization, x_token)
+    return {"ok": True, "items": lime_flow.list_lime_cards(conn())}
+
+
+@app.post("/api/lime/cards")
+def api_lime_card_open(
+    body: LimeCardBody,
+    authorization: str | None = Header(None),
+    x_token: str | None = Header(None),
+):
+    user = _user(authorization, x_token, write=True)
+    item = lime_flow.open_lime_card(conn(), user, **body.model_dump())
+    return {"ok": True, "item": item}
+
+
+@app.get("/api/lime/dose-cards")
+def api_lime_dose_cards(authorization: str | None = Header(None), x_token: str | None = Header(None)):
+    _user(authorization, x_token)
+    return {"ok": True, "items": lime_flow.list_dose_cards(conn())}
+
+
+@app.post("/api/lime/dose-cards")
+def api_lime_dose_card_create(
+    body: LimeDoseCardBody,
+    authorization: str | None = Header(None),
+    x_token: str | None = Header(None),
+):
+    user = _user(authorization, x_token, write=True)
+    item = lime_flow.create_dose_card(conn(), user, **body.model_dump())
+    return {"ok": True, "item": item}
+
+
+@app.get("/api/lime/dose-cards/{dose_code}/readiness")
+def api_lime_dose_readiness(
+    dose_code: str,
+    authorization: str | None = Header(None),
+    x_token: str | None = Header(None),
+):
+    _user(authorization, x_token)
+    return {"ok": True, "readiness": lime_flow.readiness_by_code(conn(), dose_code)}
+
+
+@app.post("/api/lime/dose-cards/{dose_code}/start")
+def api_lime_dose_start(
+    dose_code: str,
+    authorization: str | None = Header(None),
+    x_token: str | None = Header(None),
+):
+    user = _user(authorization, x_token, write=True)
+    # 并发双请求（race_tb_f01_lime）必须各用独立连接：单例连接跨线程交错
+    # 不是可靠的争用边界；鉴权仍走 conn()，业务事务用 per-request 连接。
+    dbc = store.connect(store.db_path())
+    try:
+        data = lime_flow.start_dose_card(dbc, user, dose_code)
+    finally:
+        dbc.close()
+    return {"ok": True, **data}
 
 
 @app.get("/api/gauge/sessions")

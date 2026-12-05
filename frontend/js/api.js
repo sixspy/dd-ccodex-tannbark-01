@@ -59,6 +59,15 @@ const BarkApi = (() => {
     batchClose: (id, mode) =>
       req(`/api/tan/batches/${id}/close`, { method: "POST", body: JSON.stringify({ mode }) }),
     batchDetail: (id) => req(`/api/tan/batches/${id}`),
+    limeOverview: () => req("/api/lime/overview"),
+    limeCards: () => req("/api/lime/cards"),
+    limeCardCreate: (body) => req("/api/lime/cards", { method: "POST", body: JSON.stringify(body) }),
+    limeDoseCards: () => req("/api/lime/dose-cards"),
+    limeDoseCreate: (body) => req("/api/lime/dose-cards", { method: "POST", body: JSON.stringify(body) }),
+    limeDoseReadiness: (code) =>
+      req(`/api/lime/dose-cards/${encodeURIComponent(code)}/readiness`),
+    limeDoseStart: (code) =>
+      req(`/api/lime/dose-cards/${encodeURIComponent(code)}/start`, { method: "POST" }),
     gaugeList: () => req("/api/gauge/sessions"),
     gaugeRecord: (body) => req("/api/gauge/sessions", { method: "POST", body: JSON.stringify(body) }),
     bins: () => req("/api/bins"),

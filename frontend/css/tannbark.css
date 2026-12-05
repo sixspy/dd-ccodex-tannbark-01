@@ -279,3 +279,11 @@ input, select, textarea {
   .step-rail nav button { width: auto; flex: 1 1 40%; }
   .glossary-list { column-count: 1; }
 }
+/* tb_f01 浸灰钟点闸：真假绿分治的页面样式 */
+.gate-banner { border-left: 4px solid var(--accent); }
+.gate-banner .btn { margin-right: 8px; margin-top: 8px; }
+.hint-line { font-size: 0.78rem; line-height: 1.6; color: #a99f83; margin: 10px 2px 0; }
+.hint-ok { color: var(--ok); }
+.hint-bad { color: var(--danger); font-weight: 600; }
+.tag.bad { background: rgba(184, 92, 74, 0.12); }
+.tag.ok { background: rgba(90, 143, 106, 0.12); }

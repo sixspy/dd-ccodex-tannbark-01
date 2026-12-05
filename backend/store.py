@@ -140,6 +140,7 @@ CREATE TABLE IF NOT EXISTS tan_batches (
   vat_id INTEGER NOT NULL REFERENCES tann_vats(id),
   recipe_id INTEGER NOT NULL REFERENCES liquor_recipes(id),
   pool_id INTEGER REFERENCES pool_entries(id),
+  lime_card_id INTEGER REFERENCES lime_cards(id),
   head_in INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT '鞣制中',
   formal_close INTEGER NOT NULL DEFAULT 0,
@@ -148,6 +149,47 @@ CREATE TABLE IF NOT EXISTS tan_batches (
   started_at TEXT NOT NULL,
   closed_at TEXT NOT NULL DEFAULT '',
   note TEXT NOT NULL DEFAULT ''
+);
+
+-- tb_f01 / tannbark-01：浸灰计时卡（浸灰钟点的权威台账）
+CREATE TABLE IF NOT EXISTS lime_cards (
+  id INTEGER PRIMARY KEY,
+  card_code TEXT NOT NULL UNIQUE,
+  pool_id INTEGER NOT NULL REFERENCES pool_entries(id),
+  vat_id INTEGER NOT NULL REFERENCES tann_vats(id),
+  lot_id INTEGER REFERENCES hide_lots(id),
+  required_hours REAL NOT NULL,
+  started_at TEXT NOT NULL,
+  clock_source TEXT NOT NULL DEFAULT 'server',
+  status TEXT NOT NULL DEFAULT '浸灰中',
+  operator TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+
+-- tb_f01 / tannbark-01：浸灰投剂卡（争用键「浸灰投剂卡」的实体；
+-- 甲路径下其升正与正式开鼓行写入同一事务，不是乙路径影子匣）
+CREATE TABLE IF NOT EXISTS lime_dose_cards (
+  id INTEGER PRIMARY KEY,
+  dose_card_code TEXT NOT NULL UNIQUE,
+  lime_card_id INTEGER NOT NULL UNIQUE REFERENCES lime_cards(id),
+  vat_id INTEGER NOT NULL REFERENCES tann_vats(id),
+  batch_code TEXT NOT NULL,
+  recipe_id INTEGER NOT NULL REFERENCES liquor_recipes(id),
+  head_in INTEGER NOT NULL DEFAULT 0,
+  agent_code TEXT NOT NULL DEFAULT '',
+  agent_name TEXT NOT NULL DEFAULT '',
+  dose_pct REAL NOT NULL DEFAULT 0,
+  required_hours REAL NOT NULL DEFAULT 0,
+  elapsed_hours REAL NOT NULL DEFAULT 0,
+  clock_at TEXT NOT NULL DEFAULT '',
+  dose_at TEXT NOT NULL DEFAULT '',
+  batch_id INTEGER REFERENCES tan_batches(id),
+  status TEXT NOT NULL DEFAULT '待投剂',
+  holder TEXT NOT NULL DEFAULT '',
+  operator TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS gauge_sessions (
@@ -261,7 +303,32 @@ def load_seed(conn: sqlite3.Connection) -> None:
         "hide_area_ledger": "hide_area_ledger",
     }
     for key, table in mapping.items():
-        _insert_ignore(conn, table, raw.get(key, []))
+        rows = raw.get(key, [])
+        if key == "tan_batches":
+            # 种子为 tb_f01 前的 13 列位置数据；lime_card_id 为新增列，
+            # 必须用显式列名导入，避免与新列位错位。
+            if rows:
+                conn.executemany(
+                    """
+                    INSERT OR IGNORE INTO tan_batches
+                      (id, batch_code, vat_id, recipe_id, pool_id, head_in,
+                       status, formal_close, close_mode, operator,
+                       started_at, closed_at, note)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    list(rows),
+                )
+                conn.commit()
+            continue
+        _insert_ignore(conn, table, rows)
+
+
+def _migrate(c: sqlite3.Connection) -> None:
+    """幂等轻量迁移：为旧库补齐 tb_f01 新增列（新库建表已含）。"""
+    tan_cols = {r["name"] for r in c.execute("PRAGMA table_info(tan_batches)").fetchall()}
+    if "lime_card_id" not in tan_cols:
+        c.execute("ALTER TABLE tan_batches ADD COLUMN lime_card_id INTEGER REFERENCES lime_cards(id)")
+    c.commit()
 
 
 def bootstrap(conn: sqlite3.Connection | None = None) -> sqlite3.Connection:
@@ -269,11 +336,12 @@ def bootstrap(conn: sqlite3.Connection | None = None) -> sqlite3.Connection:
     c = conn or connect()
     c.executescript(SCHEMA)
     c.commit()
+    _migrate(c)
     n = c.execute("SELECT COUNT(*) FROM users").fetchone()[0]
     if n == 0:
         load_seed(c)
     c.execute(
-        "INSERT OR REPLACE INTO meta_flags (key, value) VALUES ('schema_version', '1.0.0')"
+        "INSERT OR REPLACE INTO meta_flags (key, value) VALUES ('schema_version', '1.1.0-tb_f01')"
     )
     c.commit()
     if own:
@@ -288,6 +356,10 @@ def stats(conn: sqlite3.Connection) -> dict[str, Any]:
     sealed = conn.execute("SELECT COUNT(*) FROM liquor_recipes WHERE sealed=1").fetchone()[0]
     formal = conn.execute("SELECT COUNT(*) FROM tan_batches WHERE formal_close=1").fetchone()[0]
     pass_g = conn.execute("SELECT COUNT(*) FROM gauge_sessions WHERE pass_flag=1").fetchone()[0]
+    lime_cards_n = conn.execute("SELECT COUNT(*) FROM lime_cards").fetchone()[0]
+    lime_dose_done = conn.execute(
+        "SELECT COUNT(*) FROM lime_dose_cards WHERE status='已投剂开鼓'"
+    ).fetchone()[0]
     return {
         "hide_lots": cnt("hide_lots"),
         "pools": cnt("pool_entries"),
@@ -300,4 +372,6 @@ def stats(conn: sqlite3.Connection) -> dict[str, Any]:
         "passed_gauge": int(pass_g),
         "bins": cnt("leather_bins"),
         "cut_orders": cnt("cut_ship_orders"),
+        "lime_cards": int(lime_cards_n),
+        "lime_dose_started": int(lime_dose_done),
     }
